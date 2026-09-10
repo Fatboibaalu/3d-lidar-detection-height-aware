@@ -60,8 +60,14 @@ class PillarVFE(VFETemplate):
         if self.with_distance:
             num_point_features += 1
 
-        # Height-aware features: z_range, num_points, z_variance
-        num_point_features += 3
+        # Height-aware features: z_range, num_points, z_variance.
+        # Off by default so this file reproduces the stock PointPillars
+        # baseline and Hybrid V1; enabled via USE_HEIGHT_FEATURES in the
+        # config (Hybrid V2).
+        self.use_height_features = self.model_cfg.get('USE_HEIGHT_FEATURES', False)
+        if self.use_height_features:
+            num_point_features += 3
+
         self.num_filters = self.model_cfg.NUM_FILTERS
         assert len(self.num_filters) > 0
         num_filters = [num_point_features] + list(self.num_filters)
@@ -112,21 +118,24 @@ class PillarVFE(VFETemplate):
         if self.with_distance:
             points_dist = torch.norm(voxel_features[:, :, :3], 2, 2, keepdim=True)
             features.append(points_dist)
-        # Height-aware features
-        mask_h = self.get_paddings_indicator(voxel_num_points, voxel_features.shape[1], axis=0).unsqueeze(-1)
-        z_vals = voxel_features[:, :, 2:3]
-        z_masked = z_vals.clone()
-        z_masked[~mask_h] = -1000
-        z_max = z_masked.max(dim=1, keepdim=True)[0]
-        z_masked_min = z_vals.clone()
-        z_masked_min[~mask_h] = 1000
-        z_min = z_masked_min.min(dim=1, keepdim=True)[0]
-        f_z_range = (z_max - z_min).expand_as(z_vals)
-        f_npoints = (voxel_num_points.float().view(-1, 1, 1) / 32.0).expand_as(z_vals)
-        z_mean = (z_vals * mask_h.float()).sum(dim=1, keepdim=True) / voxel_num_points.float().view(-1, 1, 1).clamp(min=1)
-        f_z_var = (((z_vals - z_mean) ** 2) * mask_h.float()).sum(dim=1, keepdim=True) / voxel_num_points.float().view(-1, 1, 1).clamp(min=1)
-        f_z_var = f_z_var.expand_as(z_vals)
-        features.extend([f_z_range, f_npoints, f_z_var])
+        if self.use_height_features:
+            # Height-aware features: recover the vertical distribution that
+            # max-pooling over a 4 m pillar would otherwise discard.
+            mask_h = self.get_paddings_indicator(voxel_num_points, voxel_features.shape[1], axis=0).unsqueeze(-1)
+            z_vals = voxel_features[:, :, 2:3]
+            z_masked = z_vals.clone()
+            z_masked[~mask_h] = -1000
+            z_max = z_masked.max(dim=1, keepdim=True)[0]
+            z_masked_min = z_vals.clone()
+            z_masked_min[~mask_h] = 1000
+            z_min = z_masked_min.min(dim=1, keepdim=True)[0]
+            f_z_range = (z_max - z_min).expand_as(z_vals)
+            f_npoints = (voxel_num_points.float().view(-1, 1, 1) / 32.0).expand_as(z_vals)
+            z_mean = (z_vals * mask_h.float()).sum(dim=1, keepdim=True) / voxel_num_points.float().view(-1, 1, 1).clamp(min=1)
+            f_z_var = (((z_vals - z_mean) ** 2) * mask_h.float()).sum(dim=1, keepdim=True) / voxel_num_points.float().view(-1, 1, 1).clamp(min=1)
+            f_z_var = f_z_var.expand_as(z_vals)
+            features.extend([f_z_range, f_npoints, f_z_var])
+
         features = torch.cat(features, dim=-1)
 
         voxel_count = features.shape[1]
