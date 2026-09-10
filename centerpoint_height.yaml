@@ -49,6 +49,7 @@ MODEL:
 
     VFE:
         NAME: MeanVFE
+        USE_HEIGHT_FEATURES: True
 
     BACKBONE_3D:
         NAME: VoxelBackBone8x
